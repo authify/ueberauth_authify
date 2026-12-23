@@ -306,6 +306,46 @@ defmodule Ueberauth.Strategy.AuthifyTest do
       refute Map.has_key?(result.body["extra"]["user"], "given_name")
     end
 
+    test "ignores userinfo claims when the sub claim is missing", %{bypass: bypass} do
+      userinfo = fn conn ->
+        respond_json(~s({"given_name":"Mallory","family_name":"Other"}), conn, 200)
+      end
+
+      result =
+        flow_through_callback(
+          bypass,
+          fn %{jwk: jwk, issuer: issuer, nonce: nonce} ->
+            make_id_token(jwk, id_token_claims(issuer, nonce), "test-kid")
+          end,
+          "authify",
+          userinfo: userinfo
+        )
+
+      assert result.body["uid"] == "424242"
+      assert result.body["info"]["first_name"] == nil
+      refute Map.has_key?(result.body["extra"]["user"], "given_name")
+    end
+
+    test "ignores userinfo claims when the sub claim is blank", %{bypass: bypass} do
+      userinfo = fn conn ->
+        respond_json(~s({"sub":"","given_name":"Mallory","family_name":"Other"}), conn, 200)
+      end
+
+      result =
+        flow_through_callback(
+          bypass,
+          fn %{jwk: jwk, issuer: issuer, nonce: nonce} ->
+            make_id_token(jwk, id_token_claims(issuer, nonce), "test-kid")
+          end,
+          "authify",
+          userinfo: userinfo
+        )
+
+      assert result.body["uid"] == "424242"
+      assert result.body["info"]["first_name"] == nil
+      refute Map.has_key?(result.body["extra"]["user"], "given_name")
+    end
+
     test "does not fetch userinfo when ID token verification fails", %{bypass: bypass} do
       parent = self()
 

@@ -11,7 +11,7 @@ defmodule UeberauthAuthify.MixProject do
       name: "Ueberauth Authify",
       description:
         "An Ueberauth strategy for Authify, a self-hosted multi-tenant OIDC identity provider.",
-      elixir: "~> 1.14",
+      elixir: "~> 1.15",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       deps: deps(),

@@ -84,6 +84,63 @@ defmodule Ueberauth.Strategy.Authify.JWKSCacheTest do
     end
   end
 
+  test "recovers when a pre-existing table is owned by another process", %{
+    bypass: bypass,
+    jwks_uri: jwks_uri
+  } do
+    jwk = rsa_key()
+    parent = self()
+
+    Bypass.stub(bypass, "GET", "/#{organization()}/.well-known/jwks", fn conn ->
+      respond_json(jwks_body(jwk, "test-kid"), conn, 200)
+    end)
+
+    :ok = Supervisor.terminate_child(UeberauthAuthify.Supervisor, JWKSCache)
+    assert :ets.whereis(@table) == :undefined
+
+    external_owner =
+      spawn(fn ->
+        :ets.new(@table, [:named_table, :public, :set])
+        send(parent, :external_table_created)
+
+        receive do
+          :stop -> :ok
+        end
+      end)
+
+    assert_receive :external_table_created
+    assert :ets.info(@table, :owner) == external_owner
+
+    try do
+      {:ok, cache_pid} = Supervisor.restart_child(UeberauthAuthify.Supervisor, JWKSCache)
+      assert :ets.info(@table, :owner) == external_owner
+
+      Process.exit(external_owner, :kill)
+
+      wait_until(fn ->
+        :ets.info(@table, :owner) == cache_pid
+      end)
+
+      assert {:ok, [_]} = JWKSCache.fetch(jwks_uri)
+    after
+      if Process.alive?(external_owner), do: Process.exit(external_owner, :kill)
+
+      cache_pid =
+        case Process.whereis(JWKSCache) do
+          nil ->
+            {:ok, pid} = Supervisor.restart_child(UeberauthAuthify.Supervisor, JWKSCache)
+            pid
+
+          pid ->
+            pid
+        end
+
+      wait_until(fn ->
+        :ets.whereis(@table) != :undefined and :ets.info(@table, :owner) == cache_pid
+      end)
+    end
+  end
+
   test "concurrent fetches and clears survive an owner restart without raising", %{
     bypass: bypass,
     jwks_uri: jwks_uri

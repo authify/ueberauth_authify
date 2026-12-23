@@ -54,17 +54,16 @@ defmodule Ueberauth.Strategy.Authify.JWKSCache do
 
   @impl GenServer
   def init(:ok) do
-    if :ets.whereis(@table) == :undefined do
-      :ets.new(@table, [
-        :named_table,
-        :public,
-        :set,
-        read_concurrency: true,
-        write_concurrency: true
-      ])
-    end
+    {:ok, ensure_table()}
+  end
 
-    {:ok, %{}}
+  @impl GenServer
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{owner_monitor: ref}) do
+    {:noreply, ensure_table()}
+  end
+
+  def handle_info(_message, state) do
+    {:noreply, state}
   end
 
   defp do_fetch(jwks_uri) do
@@ -98,5 +97,47 @@ defmodule Ueberauth.Strategy.Authify.JWKSCache do
     :ok
   rescue
     ArgumentError -> :ok
+  end
+
+  defp ensure_table do
+    case :ets.whereis(@table) do
+      :undefined ->
+        case create_table() do
+          :ok -> %{owner_monitor: nil}
+          :exists -> ensure_table()
+        end
+
+      tid ->
+        case table_owner(tid) do
+          owner when is_pid(owner) and owner == self() ->
+            %{owner_monitor: nil}
+
+          owner when is_pid(owner) ->
+            %{owner_monitor: Process.monitor(owner)}
+
+          _other ->
+            ensure_table()
+        end
+    end
+  end
+
+  defp create_table do
+    :ets.new(@table, [
+      :named_table,
+      :public,
+      :set,
+      read_concurrency: true,
+      write_concurrency: true
+    ])
+
+    :ok
+  rescue
+    ArgumentError -> :exists
+  end
+
+  defp table_owner(tid) do
+    :ets.info(tid, :owner)
+  rescue
+    ArgumentError -> nil
   end
 end

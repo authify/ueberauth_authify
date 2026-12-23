@@ -13,8 +13,9 @@ gem is the behavioral spec, and feature parity with it is the goal.
 ## Toolchain
 
 - Elixir 1.20.4 / Erlang 29.0.5, pinned via asdf (`.tool-versions`).
-- The library supports `elixir: "~> 1.14"` (ueberauth's own floor) even
-  though we develop on 1.20.
+- The library supports `elixir: "~> 1.15"` (required by the pinned
+  dependency security floors; ueberauth's own floor is 1.14) even though we
+  develop on 1.20.
 
 ## Commands
 

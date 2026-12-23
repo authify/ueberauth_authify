@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   package consumers; update the lock to `mint` 1.12.1, `hpax` 1.1.1,
   `plug` 1.21.0, `cowboy` 2.23.0 and `cowlib` 2.24.0. `mix hex.audit` is
   clean
+- Raise the declared Elixir requirement to `~> 1.15` because those patched
+  dependency releases require Elixir 1.15+
 
 ### Documentation
 

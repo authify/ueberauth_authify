@@ -180,8 +180,8 @@ access token and merged into `info` and `extra.raw_info.user`. This fills in
 claims Authify does not emit in the ID token, such as `given_name`,
 `family_name`, `picture`, `zoneinfo`, `website` and `phone_number`. The
 userinfo fetch is best-effort: if it fails, returns no JSON object, or returns
-a different `sub`, the login still succeeds using the verified ID token claims
-alone. `extra.raw_info.id_info` always holds only the verified ID token claims,
+a missing/blank/mismatched `sub`, the login still succeeds using the verified
+ID token claims alone. `extra.raw_info.id_info` always holds only the verified ID token claims,
 and `extra.raw_info.token` the complete `%OAuth2.AccessToken{}`. With
 `verify_id_token: false`, the userinfo endpoint is the only source of user
 claims and a failure there fails the login.
@@ -231,14 +231,15 @@ The request phase also forwards an optional `prompt` request parameter
 
 ### `max_age` limitation
 
-The strategy forwards `max_age` to Authify and validates the ID token's
-`auth_time` claim against it when present. However, Authify (through v0.30.x)
-ignores `max_age` on its authorization endpoint and sets `auth_time` to the
-access token's issuance time rather than the user's actual last
-authentication time. Requesting `max_age` therefore does not force Authify to
-re-authenticate the user or detect a long-lived Authify session; the
-client-side validation is retained for compatibility with Authify releases
-that honor `max_age` and with compliant OIDC providers.
+The strategy forwards `max_age` to Authify and, when it is set, requires the
+ID token to contain an `auth_time` claim within `max_age` (missing or stale
+`auth_time` fails validation). However, Authify (through v0.30.x) ignores
+`max_age` on its authorization endpoint and sets `auth_time` to the access
+token's issuance time rather than the user's actual last authentication time.
+Requesting `max_age` therefore does not force Authify to re-authenticate the
+user or detect a long-lived Authify session; the client-side validation is
+retained for compatibility with Authify releases that honor `max_age` and
+with compliant OIDC providers.
 
 ## HTTP clients
 

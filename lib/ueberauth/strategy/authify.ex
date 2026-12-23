@@ -42,8 +42,9 @@ defmodule Ueberauth.Strategy.Authify do
 
   ### `max_age` limitation
 
-  The strategy forwards `max_age` and validates the ID token's `auth_time`
-  claim against it when present. However, Authify (through v0.30.x) does not
+  The strategy forwards `max_age` and, when it is set, requires the ID token
+  to contain an `auth_time` claim within `max_age` (missing or stale
+  `auth_time` fails validation). However, Authify (through v0.30.x) does not
   support `max_age` on the authorization endpoint and sets `auth_time` to the
   access token's issuance time rather than the end user's last
   authentication time. As a result, requesting `max_age` does not force
@@ -67,9 +68,9 @@ defmodule Ueberauth.Strategy.Authify do
      includes a subset of profile claims, so this fills in fields such as
      `given_name`, `family_name`, `picture`, `zoneinfo`, `website` and
      `phone_number`. The fetch is best-effort: if it fails, returns no usable
-     claims, or returns a different `sub`, the verified ID token claims are
-     used alone. `extra.raw_info.id_info` always contains only the verified
-     ID token claims.
+     claims, returns a missing/blank `sub`, or returns a different `sub`, the
+     verified ID token claims are used alone. `extra.raw_info.id_info` always
+     contains only the verified ID token claims.
   4. The raw merged user claims, verified ID token claims and the full
      `%OAuth2.AccessToken{}` are available in `extra.raw_info`. A `429` from
      the token endpoint produces the stable `rate_limited` failure key and
@@ -316,7 +317,7 @@ defmodule Ueberauth.Strategy.Authify do
   defp matching_subject?(claims, %{"sub" => sub}) when is_binary(sub) and sub != "",
     do: sub == claims["sub"]
 
-  defp matching_subject?(_claims, _userinfo), do: true
+  defp matching_subject?(_claims, _userinfo), do: false
 
   defp fetch_userinfo(conn, token) do
     case request_userinfo(conn, token) do
