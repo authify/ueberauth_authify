@@ -2,21 +2,68 @@ name: Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
 
-env:
-  ELIXIR_VERSION: '1.20.4-otp-29'
-  OTP_VERSION: '29.0.5'
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
 
 jobs:
-  publish:
-    name: Publish to hex.pm
+  release-please:
+    name: Release Please
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@v5
+        with:
+          token: ${{ secrets.AUTO_RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  publish:
+    name: Publish to Hex
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      ELIXIR_VERSION: '1.20.4-otp-29'
+      OTP_VERSION: '29.0.5'
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - name: Checkout release tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+          persist-credentials: false
+
+      - name: Verify mix.exs version matches release
+        env:
+          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
+          RELEASE_VERSION: ${{ needs.release-please.outputs.version }}
+        run: |
+          set -euo pipefail
+          mix_version="$(awk -F '"' '/^  @version / { print $2; exit }' mix.exs)"
+          if [ "$mix_version" != "$RELEASE_VERSION" ]; then
+            echo "mix.exs version ($mix_version) does not match release version ($RELEASE_VERSION)" >&2
+            exit 1
+          fi
+          if [ "$TAG_NAME" != "v$RELEASE_VERSION" ]; then
+            echo "release tag ($TAG_NAME) does not match expected v$RELEASE_VERSION" >&2
+            exit 1
+          fi
 
       - name: Set up Elixir
         uses: erlef/setup-beam@v1
@@ -25,12 +72,14 @@ jobs:
           otp-version: ${{ env.OTP_VERSION }}
 
       - name: Cache dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             deps
             _build
           key: ${{ runner.os }}-mix-${{ env.OTP_VERSION }}-${{ env.ELIXIR_VERSION }}-${{ hashFiles('**/mix.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-mix-${{ env.OTP_VERSION }}-${{ env.ELIXIR_VERSION }}-
 
       - name: Install dependencies
         run: mix deps.get
@@ -41,66 +90,13 @@ jobs:
       - name: Run tests
         run: mix test
 
-      - name: Publish to hex.pm
+      - name: Publish to Hex
         env:
           HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
-        run: mix hex.publish --yes
-  create-release:
-    name: Create GitHub Release
-    runs-on: ubuntu-latest
-    needs: publish
-    permissions:
-      contents: write
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Generate changelog
-        env:
-          REF_NAME: ${{ github.ref_name }}
         run: |
-          # Get the previous tag
-          PREV_TAG=$(git describe --abbrev=0 --tags "$(git rev-list --tags --skip=1 --max-count=1)" 2>/dev/null || echo "")
-
-          if [ -z "$PREV_TAG" ]; then
-            RANGE="$REF_NAME"
-          else
-            RANGE="$PREV_TAG..$REF_NAME"
+          set -euo pipefail
+          if [ -z "${HEX_API_KEY:-}" ]; then
+            echo "HEX_API_KEY secret is not configured" >&2
+            exit 1
           fi
-
-          # Extract the CHANGELOG.md section for this version (Keep-a-Changelog),
-          # falling back to commit subjects if the section is missing.
-          VERSION="${REF_NAME#v}"
-          if awk -v v="## [$VERSION]" 'found && /^## \[/ {exit} $0 == v {found=1; next} found' CHANGELOG.md > changelog-section.md && [ -s changelog-section.md ]; then
-            cp changelog-section.md release-notes.md
-          else
-            git log --pretty=format:"- %s (%h)" "$RANGE" > release-notes.md
-          fi
-
-          {
-            echo "## Changes"
-            echo
-            git log --pretty=format:"- %s (%h)" "$RANGE"
-            echo
-            echo
-            echo "## Installation"
-            echo
-            echo '```elixir'
-            echo "{:ueberauth_authify, \"~> ${VERSION}\"}"
-            echo '```'
-          } >> release-notes.md
-
-          echo "----- release-notes.md -----"
-          cat release-notes.md
-
-      - name: Create Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          gh release create "$REF_NAME" \
-            --title "Release $REF_NAME" \
-            --notes-file release-notes.md
+          mix hex.publish --yes

@@ -20,6 +20,10 @@ Thanks for your interest in contributing!
 - `mix precommit` must pass before any commit: it compiles with
   `--warnings-as-errors`, checks formatting, runs the tests and
   `mix credo --strict`.
+- Write commit subjects as [Conventional Commits](https://www.conventionalcommits.org/)
+  (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`; breaking changes
+  use `!` or a `BREAKING CHANGE:` footer). Releases and changelog entries are
+  generated from them.
 - Add or update tests for any behavior change. The suite uses
   `Plug.Test` with a `SpecRouter` and `Bypass` to stub the Authify
   token/JWKS/userinfo endpoints — see `test/test_helper.exs` and
@@ -47,6 +51,24 @@ opening a public issue.
 
 ## Releasing
 
-Releases are tagged pushes; CI publishes to hex.pm using the `HEX_API_KEY`
-repository secret (a hex.pm key with API write permission). The maintainer
-bumps the version in `mix.exs` and `CHANGELOG.md`, then tags `vX.Y.Z`.
+Releases are automated with
+[release-please](https://github.com/googleapis/release-please) on pushes to
+`main`, driven by Conventional Commits. While the project is pre-1.0,
+breaking changes bump the minor version and features bump the patch version.
+
+1. Merging conventional commits to `main` opens or updates a release PR that
+   bumps `@version` in `mix.exs`, `.release-please-manifest.json`, and
+   `CHANGELOG.md`.
+2. Merging the release PR makes release-please create the `vX.Y.Z` tag and
+   GitHub Release.
+3. The same workflow checks out that tag, runs `mix compile --warnings-as-errors`
+   and `mix test`, and publishes to hex.pm with `mix hex.publish --yes`.
+
+Do not hand-edit the version in `mix.exs`, the released sections of
+`CHANGELOG.md`, or `.release-please-manifest.json`. Maintainers need the
+`HEX_API_KEY` repository or organization secret (a hex.pm key with API write
+permission). Setting `AUTO_RELEASE_TOKEN` (a personal access token with
+contents, issues, and pull-requests write) is recommended so release PRs run
+CI; without it the workflow falls back to `GITHUB_TOKEN` and publishing still
+runs, but release PRs do not trigger CI and the repository setting "Allow
+GitHub Actions to create and approve pull requests" must be enabled.
