@@ -28,17 +28,28 @@ defmodule Ueberauth.Strategy.Authify do
       `"openid profile email"`. `"openid"` is required for an ID token
     * `:uid_field` - the ID token claim used as the uid; defaults to `:sub`
     * `:verify_id_token` - verify the ID token signature and claims
-      (recommended, default); set to `false` to rely solely on the userinfo
-      endpoint
+      (recommended, default). When enabled, the ID token claims remain
+      authoritative and additional profile claims are merged from the
+      userinfo endpoint on a best-effort basis. Set to `false` to rely
+      solely on the userinfo endpoint
     * `:leeway` - seconds of slack allowed when validating time-based ID
       token claims; defaults to `60`
     * `:pkce` - use PKCE (S256) for the authorization code exchange; enabled
       by default
 
   The request phase also forwards an optional `prompt` request parameter
-  (Authify honors `prompt=consent`) and an optional `max_age` parameter to
-  require a recent authentication, validated against the ID token's
-  `auth_time` claim.
+  (Authify honors `prompt=consent`) and an optional `max_age` parameter.
+
+  ### `max_age` limitation
+
+  The strategy forwards `max_age` and validates the ID token's `auth_time`
+  claim against it when present. However, Authify (through v0.30.x) does not
+  support `max_age` on the authorization endpoint and sets `auth_time` to the
+  access token's issuance time rather than the end user's last
+  authentication time. As a result, requesting `max_age` does not force
+  Authify to re-authenticate the user or detect a long-lived Authify session;
+  the client-side validation is retained for compatibility with Authify
+  releases that honor `max_age` and with compliant OIDC providers.
 
   ## Flow
 
@@ -50,9 +61,19 @@ defmodule Ueberauth.Strategy.Authify do
      organization's JWKS (refetching on key rotation) and validates the
      `iss`, `sub`, `aud`, `exp`, `iat`, `nonce` and (when `max_age` was
      requested) `auth_time` claims.
-  3. The auth hash is built from the verified ID token claims; the raw claims
-     and the full `%OAuth2.AccessToken{}` are available in
-     `extra.raw_info`.
+  3. After ID token verification the strategy fetches the organization's
+     userinfo endpoint with the access token and merges its claims into the
+     user used for `info` and `extra.raw_info.user`. Authify's ID token only
+     includes a subset of profile claims, so this fills in fields such as
+     `given_name`, `family_name`, `picture`, `zoneinfo`, `website` and
+     `phone_number`. The fetch is best-effort: if it fails, returns no usable
+     claims, or returns a different `sub`, the verified ID token claims are
+     used alone. `extra.raw_info.id_info` always contains only the verified
+     ID token claims.
+  4. The raw merged user claims, verified ID token claims and the full
+     `%OAuth2.AccessToken{}` are available in `extra.raw_info`. A `429` from
+     the token endpoint produces the stable `rate_limited` failure key and
+     includes any `Retry-After` header in the failure message.
 
   The strategy requires the session (via `Plug.Session`) to carry the nonce
   and PKCE verifier between the two phases; Phoenix applications already
@@ -142,8 +163,8 @@ defmodule Ueberauth.Strategy.Authify do
       {:ok, client} ->
         handle_token(conn, client.token, stored)
 
-      {:error, %Response{body: body}} ->
-        set_errors!(conn, [provider_error(body)])
+      {:error, %Response{} = response} ->
+        set_errors!(conn, [provider_error(response)])
 
       {:error, %Error{reason: reason}} ->
         set_errors!(conn, [error("invalid_credentials", reason)])
@@ -241,18 +262,18 @@ defmodule Ueberauth.Strategy.Authify do
     id_token = token.other_params["id_token"]
 
     if option(conn, :verify_id_token) do
-      verify_id_token(conn, id_token, stored)
+      verify_id_token(conn, token, id_token, stored)
     else
       fetch_userinfo(conn, token)
     end
   end
 
-  defp verify_id_token(conn, id_token, _stored)
+  defp verify_id_token(conn, _token, id_token, _stored)
        when not is_binary(id_token) or id_token == "" do
     set_errors!(conn, [error("invalid_credentials", "ID token is required but missing")])
   end
 
-  defp verify_id_token(conn, id_token, stored) do
+  defp verify_id_token(conn, token, id_token, stored) do
     otp_app = option(conn, :otp_app)
     organization = option(conn, :organization)
     module = oauth_module(conn)
@@ -269,31 +290,75 @@ defmodule Ueberauth.Strategy.Authify do
         conn
         |> put_private(:ueberauth_authify_id_info, claims)
         |> put_private(:ueberauth_authify_user, claims)
+        |> merge_userinfo(token, claims)
 
       {:error, reason} ->
         set_errors!(conn, [error("invalid_credentials", reason)])
     end
   end
 
+  defp merge_userinfo(conn, token, claims) do
+    case request_userinfo(conn, token) do
+      {:ok, userinfo} when is_map(userinfo) ->
+        if matching_subject?(claims, userinfo) do
+          # Keep the verified ID token claims authoritative and fill in any
+          # profile claims that only the userinfo endpoint provides.
+          put_private(conn, :ueberauth_authify_user, Map.merge(userinfo, claims))
+        else
+          conn
+        end
+
+      _ ->
+        conn
+    end
+  end
+
+  defp matching_subject?(claims, %{"sub" => sub}) when is_binary(sub) and sub != "",
+    do: sub == claims["sub"]
+
+  defp matching_subject?(_claims, _userinfo), do: true
+
   defp fetch_userinfo(conn, token) do
-    otp_app = option(conn, :otp_app)
-    organization = option(conn, :organization)
+    case request_userinfo(conn, token) do
+      {:ok, user} when is_map(user) ->
+        put_private(conn, :ueberauth_authify_user, user)
 
-    case oauth_module(conn).get_userinfo(token, otp_app: otp_app, organization: organization) do
-      {:ok, %Response{status_code: status, body: user}} when status in 200..399 ->
-        put_private(conn, :ueberauth_authify_user, user || %{})
+      {:ok, _body} ->
+        put_private(conn, :ueberauth_authify_user, %{})
 
-      {:ok, %Response{status_code: status}} ->
-        set_errors!(conn, [
-          error("invalid_credentials", "Fetching userinfo failed with HTTP #{status}")
-        ])
+      {:error, %Response{status_code: 429} = response} ->
+        set_errors!(conn, [rate_limited_error(response)])
 
-      {:error, %Response{body: body}} ->
-        set_errors!(conn, [provider_error(body)])
+      {:error, %Response{} = response} ->
+        set_errors!(conn, [provider_error(response, "Fetching userinfo failed")])
 
       {:error, %Error{reason: reason}} ->
         set_errors!(conn, [error("invalid_credentials", reason)])
     end
+  end
+
+  defp request_userinfo(conn, token) do
+    otp_app = option(conn, :otp_app)
+    organization = option(conn, :organization)
+
+    case oauth_module(conn).get_userinfo(token, otp_app: otp_app, organization: organization) do
+      {:ok, %Response{status_code: status, body: body}} when status in 200..399 ->
+        {:ok, body}
+
+      {:ok, %Response{} = response} ->
+        {:error, response}
+
+      {:error, %Response{} = response} ->
+        {:error, response}
+
+      {:error, %Error{} = error} ->
+        {:error, error}
+    end
+  rescue
+    exception ->
+      # A malformed userinfo response (e.g. invalid JSON) must not crash the
+      # callback; treat it like any other userinfo failure.
+      {:error, %Error{reason: Exception.message(exception)}}
   end
 
   defp user(%{private: %{ueberauth_authify_user: user}}) when is_map(user), do: user
@@ -384,16 +449,61 @@ defmodule Ueberauth.Strategy.Authify do
     end
   end
 
-  defp provider_error(body) when is_map(body) do
+  defp provider_error(response, default_message \\ "The token exchange failed")
+
+  defp provider_error(%Response{status_code: 429} = response, _default_message) do
+    rate_limited_error(response)
+  end
+
+  defp provider_error(%Response{body: body}, default_message) when is_map(body) do
     error(
       Map.get(body, "error") || "invalid_credentials",
-      Map.get(body, "error_description") || "The token exchange failed"
+      Map.get(body, "error_description") || default_message
     )
   end
 
-  defp provider_error(_body) do
-    error("invalid_credentials", "The token exchange failed")
+  defp provider_error(%Response{}, default_message) do
+    error("invalid_credentials", default_message)
   end
+
+  defp rate_limited_error(%Response{headers: headers}) do
+    case retry_after(headers) do
+      nil ->
+        error("rate_limited", "Authify rate limit exceeded. Please try again later.")
+
+      retry_after ->
+        error(
+          "rate_limited",
+          "Authify rate limit exceeded. Please try again later " <>
+            "(Retry-After: #{retry_after})."
+        )
+    end
+  end
+
+  defp retry_after(headers) when is_list(headers) do
+    Enum.find_value(headers, fn
+      {key, value} -> if header_name(key) == "retry-after", do: value
+      _other -> nil
+    end)
+    |> normalize_header_value()
+  end
+
+  defp retry_after(headers) when is_map(headers) do
+    Enum.find_value(headers, fn {key, value} ->
+      if header_name(key) == "retry-after", do: value
+    end)
+    |> normalize_header_value()
+  end
+
+  defp retry_after(_headers), do: nil
+
+  defp header_name(key) when is_binary(key), do: String.downcase(key)
+  defp header_name(key) when is_atom(key), do: key |> Atom.to_string() |> String.downcase()
+  defp header_name(_key), do: nil
+
+  defp normalize_header_value(value) when is_binary(value) and value != "", do: value
+  defp normalize_header_value(value) when is_integer(value), do: to_string(value)
+  defp normalize_header_value(_value), do: nil
 
   defp maybe_put(params, _key, nil), do: params
   defp maybe_put(params, key, value), do: Keyword.put(params, key, value)

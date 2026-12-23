@@ -50,20 +50,22 @@ gem is the behavioral spec, and feature parity with it is the goal.
 - Never send the client secret or code verifier anywhere except the token
   endpoint.
 
-## Known dependency advisory (accepted)
+## Dependency advisories
 
-`mix hex.audit` reports one advisory for `cowlib 2.21.0`
-(EEF-CVE-2026-43966) — no patched cowlib release exists yet, so it is
-accepted. cowlib 2.21.0, now in the lock, clears EEF-CVE-2026-43971 and
-EEF-CVE-2026-43969. cowlib is only a test-scoped transitive dependency
-(`bypass` → `plug_cowboy`) and is never shipped to consumers of the hex
-package. Re-evaluate when a patched cowlib is published.
+`mix hex.audit` is currently clean. Runtime transitive dependencies carry
+security floors in `mix.exs` (`mint >= 1.12.1`, `hpax >= 1.1.1`,
+`plug >= 1.21.0`) so consumers of the published hex package cannot resolve
+vulnerable versions; test-only `cowboy`/`cowlib` are pinned in `mix.lock`.
+Re-run `mix hex.audit` when updating dependencies and record any new accepted
+advisory here.
 
 ## Testing notes
 
 - Tests that mutate `Application` environment are `async: false`.
 - `Ueberauth.Strategy.Authify.JWKSCache.clear/0` is available to reset the
-  JWKS cache between tests.
+  JWKS cache between tests. The cache ETS table is owned by the
+  `JWKSCache` process supervised by `UeberauthAuthify.Application`; callers
+  never own it.
 - Upstream Authify API quirks are cataloged in the owner's
   `AUTHIFY_API_NOTES.md`; append new findings there rather than opening
   issues directly.

@@ -156,7 +156,7 @@ defmodule Ueberauth.Strategy.AuthifyTest do
       assert result.body["uid"] == "424242"
     end
 
-    test "builds info from the verified ID token claims", %{bypass: bypass} do
+    test "merges Authify-shaped userinfo claims into info and the raw user", %{bypass: bypass} do
       result =
         flow_through_callback(bypass, fn %{jwk: jwk, issuer: issuer, nonce: nonce} ->
           make_id_token(jwk, id_token_claims(issuer, nonce), "test-kid")
@@ -167,12 +167,165 @@ defmodule Ueberauth.Strategy.AuthifyTest do
       assert info["name"] == "Jane User"
       assert info["first_name"] == "Jane"
       assert info["last_name"] == "User"
-      assert info["nickname"] == "jane@example.com"
+      assert info["nickname"] == "jane"
       assert info["email"] == "jane@example.com"
       assert info["image"] == "https://authify.example.com/avatar.png"
       assert info["location"] == "America/Chicago"
       assert info["phone"] == "+15551234567"
       assert info["urls"] == %{"website" => "https://example.com/jane"}
+
+      assert result.body["extra"]["user"]["zoneinfo"] == "America/Chicago"
+      assert result.body["extra"]["user"]["given_name"] == "Jane"
+      refute Map.has_key?(result.body["extra"]["id_info"], "zoneinfo")
+      refute Map.has_key?(result.body["extra"]["id_info"], "given_name")
+    end
+
+    test "fetches userinfo from the organization-scoped endpoint with the bearer token", %{
+      bypass: bypass
+    } do
+      parent = self()
+
+      userinfo = fn conn ->
+        send(parent, {:userinfo_request, conn.method, conn.request_path, conn.req_headers})
+        respond_json(userinfo_body(), conn, 200)
+      end
+
+      result =
+        flow_through_callback(
+          bypass,
+          fn %{jwk: jwk, issuer: issuer, nonce: nonce} ->
+            make_id_token(jwk, id_token_claims(issuer, nonce), "test-kid")
+          end,
+          "authify",
+          userinfo: userinfo
+        )
+
+      assert result.body["info"]["first_name"] == "Jane"
+
+      assert_received {:userinfo_request, "GET", "/test-org/oauth/userinfo", headers}
+      assert {"authorization", "Bearer test-access-token"} in headers
+      assert {"accept", "application/json"} in headers
+    end
+
+    test "falls back to ID token claims when the userinfo endpoint fails", %{bypass: bypass} do
+      userinfo = fn conn ->
+        respond_json(~s({"error":"server_error"}), conn, 500)
+      end
+
+      result =
+        flow_through_callback(
+          bypass,
+          fn %{jwk: jwk, issuer: issuer, nonce: nonce} ->
+            make_id_token(jwk, id_token_claims(issuer, nonce), "test-kid")
+          end,
+          "authify",
+          userinfo: userinfo
+        )
+
+      assert result.body["uid"] == "424242"
+      assert result.body["info"]["name"] == "Jane User"
+      assert result.body["info"]["nickname"] == "jane"
+      assert result.body["info"]["email"] == "jane@example.com"
+      assert result.body["info"]["first_name"] == nil
+      assert result.body["extra"]["user"]["sub"] == "424242"
+      assert result.body["extra"]["id_info"]["sub"] == "424242"
+    end
+
+    test "falls back to ID token claims when userinfo returns a non-object body", %{
+      bypass: bypass
+    } do
+      userinfo = fn conn ->
+        respond_json(~s(["not", "an", "object"]), conn, 200)
+      end
+
+      result =
+        flow_through_callback(
+          bypass,
+          fn %{jwk: jwk, issuer: issuer, nonce: nonce} ->
+            make_id_token(jwk, id_token_claims(issuer, nonce), "test-kid")
+          end,
+          "authify",
+          userinfo: userinfo
+        )
+
+      assert result.body["uid"] == "424242"
+      assert result.body["info"]["first_name"] == nil
+    end
+
+    test "falls back to ID token claims when userinfo returns malformed JSON", %{
+      bypass: bypass
+    } do
+      userinfo = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.resp(200, "not json")
+      end
+
+      result =
+        flow_through_callback(
+          bypass,
+          fn %{jwk: jwk, issuer: issuer, nonce: nonce} ->
+            make_id_token(jwk, id_token_claims(issuer, nonce), "test-kid")
+          end,
+          "authify",
+          userinfo: userinfo
+        )
+
+      assert result.body["uid"] == "424242"
+      assert result.body["info"]["first_name"] == nil
+      assert result.body["info"]["name"] == "Jane User"
+    end
+
+    test "ignores userinfo claims for a different subject", %{bypass: bypass} do
+      userinfo = fn conn ->
+        body =
+          Jason.encode!(%{
+            "sub" => "999999",
+            "given_name" => "Mallory",
+            "family_name" => "Other",
+            "email" => "mallory@example.com"
+          })
+
+        respond_json(body, conn, 200)
+      end
+
+      result =
+        flow_through_callback(
+          bypass,
+          fn %{jwk: jwk, issuer: issuer, nonce: nonce} ->
+            make_id_token(jwk, id_token_claims(issuer, nonce), "test-kid")
+          end,
+          "authify",
+          userinfo: userinfo
+        )
+
+      assert result.body["uid"] == "424242"
+      assert result.body["info"]["name"] == "Jane User"
+      assert result.body["info"]["email"] == "jane@example.com"
+      assert result.body["info"]["first_name"] == nil
+      refute Map.has_key?(result.body["extra"]["user"], "given_name")
+    end
+
+    test "does not fetch userinfo when ID token verification fails", %{bypass: bypass} do
+      parent = self()
+
+      userinfo = fn conn ->
+        send(parent, :userinfo_fetched)
+        respond_json(userinfo_body(), conn, 200)
+      end
+
+      result =
+        flow_through_callback(
+          bypass,
+          fn %{jwk: jwk, issuer: issuer, nonce: _nonce} ->
+            make_id_token(jwk, id_token_claims(issuer, "mismatched-nonce"), "test-kid")
+          end,
+          "authify",
+          userinfo: userinfo
+        )
+
+      assert [%{"key" => "invalid_credentials"}] = result.body["failure"]["errors"]
+      refute_received :userinfo_fetched
     end
 
     test "includes credentials from the token response", %{bypass: bypass} do
@@ -310,9 +463,100 @@ defmodule Ueberauth.Strategy.AuthifyTest do
         )
 
       assert result.body["uid"] == "424242"
+      assert result.body["info"]["nickname"] == "jane"
       assert result.body["info"]["email"] == "jane@example.com"
       assert result.body["extra"]["user"]["zoneinfo"] == "America/Chicago"
       assert result.body["extra"]["id_info"] == nil
+    end
+
+    test "fails when verification is disabled and userinfo fails", %{bypass: bypass} do
+      userinfo = fn conn ->
+        respond_json(~s({"error":"invalid_token"}), conn, 401)
+      end
+
+      result =
+        flow_through_callback(
+          bypass,
+          fn _context -> nil end,
+          "authify_no_verify",
+          userinfo: userinfo,
+          jwks: false
+        )
+
+      assert [%{"key" => "invalid_token"}] = result.body["failure"]["errors"]
+    end
+
+    test "maps a 429 userinfo response to rate_limited when verification is disabled", %{
+      bypass: bypass
+    } do
+      userinfo = fn conn ->
+        conn = Plug.Conn.put_resp_header(conn, "retry-after", "30")
+        respond_json(~s({"error":"Rate limit exceeded. Please try again later."}), conn, 429)
+      end
+
+      result =
+        flow_through_callback(
+          bypass,
+          fn _context -> nil end,
+          "authify_no_verify",
+          userinfo: userinfo,
+          jwks: false
+        )
+
+      assert [%{"key" => "rate_limited", "message" => message}] =
+               result.body["failure"]["errors"]
+
+      assert message =~ "Retry-After: 30"
+    end
+
+    test "maps a 429 token response to rate_limited and includes Retry-After", %{bypass: bypass} do
+      request = request_phase()
+
+      Bypass.expect(bypass, "POST", "/#{organization()}/oauth/token", fn conn ->
+        conn = Plug.Conn.put_resp_header(conn, "retry-after", "60")
+        respond_json(~s({"error":"Rate limit exceeded. Please try again later."}), conn, 429)
+      end)
+
+      result = complete_callback(request)
+
+      assert [%{"key" => "rate_limited", "message" => message}] =
+               result.body["failure"]["errors"]
+
+      assert message =~ "Authify rate limit exceeded"
+      assert message =~ "Retry-After: 60"
+    end
+
+    test "maps a 429 token response without Retry-After to rate_limited", %{bypass: bypass} do
+      request = request_phase()
+
+      Bypass.expect(bypass, "POST", "/#{organization()}/oauth/token", fn conn ->
+        respond_json(~s({"error":"Rate limit exceeded. Please try again later."}), conn, 429)
+      end)
+
+      result = complete_callback(request)
+
+      assert [%{"key" => "rate_limited", "message" => message}] =
+               result.body["failure"]["errors"]
+
+      assert message =~ "Please try again later"
+      refute message =~ "Retry-After"
+    end
+
+    test "preserves provider error keys from non-429 token responses", %{bypass: bypass} do
+      request = request_phase()
+
+      Bypass.expect(bypass, "POST", "/#{organization()}/oauth/token", fn conn ->
+        respond_json(
+          ~s({"error":"invalid_grant","error_description":"The authorization code is invalid"}),
+          conn,
+          400
+        )
+      end)
+
+      result = complete_callback(request)
+
+      assert [%{"key" => "invalid_grant", "message" => "The authorization code is invalid"}] =
+               result.body["failure"]["errors"]
     end
 
     test "uses the configured uid_field", %{bypass: bypass} do
@@ -327,5 +571,17 @@ defmodule Ueberauth.Strategy.AuthifyTest do
 
       assert result.body["uid"] == "jane@example.com"
     end
+  end
+
+  defp complete_callback(request, provider \\ "authify") do
+    callback_query =
+      URI.encode_query(%{"code" => "test-code", "state" => request.params["state"]})
+
+    conn =
+      Plug.Test.conn(:get, "/auth/#{provider}/callback?#{callback_query}")
+      |> Plug.Conn.put_req_header("cookie", cookie_header(request.conn))
+      |> call()
+
+    %{conn: conn, body: Jason.decode!(conn.resp_body)}
   end
 end

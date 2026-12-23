@@ -130,7 +130,7 @@ end
 `Ueberauth.auth/1` returns the auth struct on success; otherwise
 `conn.assigns[:ueberauth_failure]` holds an `Ueberauth.Failure` struct
 describing the failure (`missing_configuration`, `invalid_credentials`,
-`access_denied`, `missing_code`, `csrf_attack`, ...).
+`access_denied`, `missing_code`, `csrf_attack`, `rate_limited`, ...).
 
 ## Auth hash example
 
@@ -142,7 +142,7 @@ describing the failure (`missing_configuration`, `invalid_credentials`,
     name: "Jane User",
     first_name: "Jane",
     last_name: "User",
-    nickname: "jane@example.com",
+    nickname: "jane",
     email: "jane@example.com",
     image: "https://authify.example.com/avatar.png",
     location: "America/Chicago",
@@ -168,12 +168,23 @@ describing the failure (`missing_configuration`, `invalid_credentials`,
 }
 ```
 
-`info` is built from the (signature-verified) ID token claims, mapping
-standard OpenID Connect claims: `name`, `given_name` (first name),
-`family_name` (last name), `preferred_username` (nickname), `email`,
+`info` maps standard OpenID Connect claims: `name`, `given_name` (first
+name), `family_name` (last name), `preferred_username` (nickname), `email`,
 `picture` (image), `zoneinfo` (location), `phone_number` (phone) and
-`website` (urls). `extra.raw_info.id_info` holds the full verified claim set
-and `extra.raw_info.token` the complete `%OAuth2.AccessToken{}`.
+`website` (urls).
+
+With `verify_id_token: true` (the default), the signature-verified ID token
+claims are authoritative and additional profile claims are fetched from the
+organization's userinfo endpoint (`/{organization}/oauth/userinfo`) with the
+access token and merged into `info` and `extra.raw_info.user`. This fills in
+claims Authify does not emit in the ID token, such as `given_name`,
+`family_name`, `picture`, `zoneinfo`, `website` and `phone_number`. The
+userinfo fetch is best-effort: if it fails, returns no JSON object, or returns
+a different `sub`, the login still succeeds using the verified ID token claims
+alone. `extra.raw_info.id_info` always holds only the verified ID token claims,
+and `extra.raw_info.token` the complete `%OAuth2.AccessToken{}`. With
+`verify_id_token: false`, the userinfo endpoint is the only source of user
+claims and a failure there fails the login.
 
 ## Strategy options
 
@@ -182,7 +193,7 @@ and `extra.raw_info.token` the complete `%OAuth2.AccessToken{}`.
 | `:organization`    | (required)                 | The Authify organization slug                                          |
 | `:default_scope`   | `"openid profile email"`   | Scopes requested from Authify (`"openid"` is required for an ID token)  |
 | `:uid_field`       | `:sub`                     | The ID token claim used as the uid                                      |
-| `:verify_id_token` | `true`                     | Verify the ID token signature and claims (recommended)                 |
+| `:verify_id_token` | `true`                     | Verify the ID token signature and claims (recommended); merges userinfo claims best-effort |
 | `:leeway`          | `60`                       | Seconds of slack for time-based ID token claim checks                  |
 | `:pkce`            | `true`                     | Use PKCE (S256) for the authorization code exchange                     |
 
@@ -207,16 +218,33 @@ On every login the strategy:
 - validates the `iss`, `sub`, `aud`, `exp`, `iat` and `nonce` claims (and
   `auth_time` when the login requested `max_age`), with the configured
   leeway
+- fetches `/{organization}/oauth/userinfo` with the access token after ID
+  token verification and merges its profile claims into `info` and
+  `extra.raw_info.user` (best-effort; ID token claims stay authoritative)
+- maps a `429` response from the token endpoint to the stable `rate_limited`
+  failure key, including `Retry-After` in the failure message when Authify
+  sends it
 
 The request phase also forwards an optional `prompt` request parameter
 (Authify honors `prompt=consent`) and an optional `max_age` parameter, e.g.
 `/auth/authify?prompt=consent&max_age=300`.
 
+### `max_age` limitation
+
+The strategy forwards `max_age` to Authify and validates the ID token's
+`auth_time` claim against it when present. However, Authify (through v0.30.x)
+ignores `max_age` on its authorization endpoint and sets `auth_time` to the
+access token's issuance time rather than the user's actual last
+authentication time. Requesting `max_age` therefore does not force Authify to
+re-authenticate the user or detect a long-lived Authify session; the
+client-side validation is retained for compatibility with Authify releases
+that honor `max_age` and with compliant OIDC providers.
+
 ## HTTP clients
 
 The strategy uses [`oauth2`](https://hex.pm/packages/oauth2) for the OAuth
-token exchange (which uses Tesla under the hood) and
-[`req`](https://hex.pm/packages/req) for its own HTTP calls (JWKS). If you
+token exchange and authenticated userinfo request (which uses Tesla under the
+hood) and [`req`](https://hex.pm/packages/req) for its own HTTP calls (JWKS). If you
 want the OAuth calls to avoid the default `httpc` adapter, point oauth2 at
 Finch (already in the dependency tree via `req`):
 
