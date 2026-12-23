@@ -272,6 +272,10 @@ mix precommit  # compile (warnings as errors), format check, tests, credo --stri
 The library requires Elixir `~> 1.16`; the project pins its toolchain with
 asdf (see `.tool-versions`): Elixir 1.20.4 / Erlang 29.0.5.
 
+Releases are automated with release-please from Conventional Commits on `main`
+(see [CONTRIBUTING.md](CONTRIBUTING.md#releasing)); do not edit the version in
+`mix.exs` or released `CHANGELOG.md` sections by hand.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

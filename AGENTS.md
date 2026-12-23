@@ -30,6 +30,13 @@ gem is the behavioral spec, and feature parity with it is the goal.
 
 ## Conventions
 
+- Use [Conventional Commits](https://www.conventionalcommits.org/) for commit
+  subjects (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`; use `!` or
+  a `BREAKING CHANGE:` footer for breaking changes). Release-please derives
+  versions and changelog entries from them, so commit messages are functional.
+- Do not hand-edit the version in `mix.exs` (`@version`), the released sections
+  of `CHANGELOG.md`, or `.release-please-manifest.json`; release-please owns
+  them. See [Publishing](#publishing).
 - HTTP: use `Req` for HTTP calls made by this library (never httpoison,
   tesla or httpc). `oauth2` (a fixed dependency) uses Tesla internally for
   the token exchange; we document pointing its adapter at Finch in the
@@ -73,7 +80,26 @@ record any new accepted advisory here.
 
 ## Publishing
 
-Releases are tagged pushes; CI publishes to hex.pm on `v*` tag push using the
-`HEX_API_KEY` repository secret (a hex.pm key with API write permission — hex.pm
-has no trusted-publishing/OIDC support like rubygems.org, so a key is required).
-`mix hex.publish --yes` runs in the release workflow.
+Releases are automated with [release-please](https://github.com/googleapis/release-please)
+in `.github/workflows/release.yml`, driven by Conventional Commits on `main`:
+
+- Pushes to `main` let release-please open/update a release PR that bumps
+  `@version` in `mix.exs`, `.release-please-manifest.json`, and `CHANGELOG.md`.
+- Merging the release PR creates the `vX.Y.Z` tag and GitHub Release; the same
+  workflow then checks out the tag, runs `mix compile --warnings-as-errors` and
+  `mix test`, and publishes with `mix hex.publish --yes`.
+- Configuration lives in `release-please-config.json` (native `elixir`
+  strategy; `include-component-in-tag: false` keeps `vX.Y.Z` tags, and
+  `bump-minor-pre-major`/`bump-patch-for-minor-pre-major` keep 0.x breaking
+  changes on minor and features on patch).
+
+Required secrets:
+
+- `HEX_API_KEY` — a hex.pm key with API write permission. hex.pm has no
+  trusted-publishing/OIDC support like rubygems.org, so a key is required.
+- `AUTO_RELEASE_TOKEN` — optional but recommended personal access token
+  (contents, issues, and pull-requests write) so release PRs trigger CI. When
+  unset, the workflow falls back to `GITHUB_TOKEN`; publishing still runs in
+  the same workflow, but release PRs will not trigger CI workflows and the
+  repository setting "Allow GitHub Actions to create and approve pull requests"
+  must be enabled.
