@@ -53,8 +53,10 @@ defmodule UeberauthAuthify.TestSupport do
   end
 
   @doc """
-  Builds a complete ID token claim set for the given issuer and nonce,
-  overridable per test.
+  Builds an ID token claim set shaped like Authify's: profile and email
+  claims emitted in the ID token are limited to `name`,
+  `preferred_username`, `email` and `email_verified` (plus the core, nonce
+  and custom claims), overridable per test.
   """
   def id_token_claims(issuer, nonce, overrides \\ %{}) do
     now = System.system_time(:second)
@@ -66,18 +68,12 @@ defmodule UeberauthAuthify.TestSupport do
         "aud" => @client_id,
         "exp" => now + 3600,
         "iat" => now,
+        "auth_time" => now,
         "nonce" => nonce,
         "name" => "Jane User",
-        "given_name" => "Jane",
-        "family_name" => "User",
-        "preferred_username" => "jane@example.com",
+        "preferred_username" => "jane",
         "email" => "jane@example.com",
-        "email_verified" => true,
-        "picture" => "https://authify.example.com/avatar.png",
-        "locale" => "en_US",
-        "zoneinfo" => "America/Chicago",
-        "website" => "https://example.com/jane",
-        "phone_number" => "+15551234567"
+        "email_verified" => true
       },
       Map.new(overrides, fn {key, value} -> {to_string(key), value} end)
     )
@@ -103,7 +99,8 @@ defmodule UeberauthAuthify.TestSupport do
   end
 
   @doc """
-  The JSON body served by the Bypass userinfo endpoint.
+  The JSON body served by the Bypass userinfo endpoint, shaped like Authify's
+  userinfo claims for the `openid profile email phone` scopes.
   """
   def userinfo_body do
     Jason.encode!(%{
@@ -111,13 +108,15 @@ defmodule UeberauthAuthify.TestSupport do
       "name" => "Jane User",
       "given_name" => "Jane",
       "family_name" => "User",
-      "preferred_username" => "jane@example.com",
+      "preferred_username" => "jane",
       "email" => "jane@example.com",
+      "email_verified" => true,
       "picture" => "https://authify.example.com/avatar.png",
       "locale" => "en_US",
       "zoneinfo" => "America/Chicago",
       "website" => "https://example.com/jane",
-      "phone_number" => "+15551234567"
+      "phone_number" => "+15551234567",
+      "phone_number_verified" => true
     })
   end
 
@@ -243,11 +242,11 @@ defmodule UeberauthAuthify.TestSupport do
       end)
     end
 
-    if opts[:userinfo] do
-      Bypass.expect(bypass, "GET", "/#{@organization}/oauth/userinfo", fn conn ->
-        respond_json(userinfo_body(), conn, 200)
-      end)
-    end
+    stub_userinfo(
+      bypass,
+      "/#{@organization}/oauth/userinfo",
+      Keyword.get(opts, :userinfo, :default)
+    )
 
     callback_query =
       URI.encode_query(%{"code" => "test-code", "state" => request.params["state"]})
@@ -258,6 +257,18 @@ defmodule UeberauthAuthify.TestSupport do
       |> call()
 
     %{conn: conn, body: Jason.decode!(conn.resp_body), request: request}
+  end
+
+  defp stub_userinfo(_bypass, _path, false), do: :ok
+
+  defp stub_userinfo(bypass, path, fun) when is_function(fun, 1) do
+    Bypass.stub(bypass, "GET", path, fun)
+  end
+
+  defp stub_userinfo(bypass, path, _default) do
+    Bypass.stub(bypass, "GET", path, fn conn ->
+      respond_json(userinfo_body(), conn, 200)
+    end)
   end
 
   @doc """

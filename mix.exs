@@ -11,7 +11,7 @@ defmodule UeberauthAuthify.MixProject do
       name: "Ueberauth Authify",
       description:
         "An Ueberauth strategy for Authify, a self-hosted multi-tenant OIDC identity provider.",
-      elixir: "~> 1.14",
+      elixir: "~> 1.16",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       deps: deps(),
@@ -48,7 +48,8 @@ defmodule UeberauthAuthify.MixProject do
 
   def application do
     [
-      extra_applications: [:logger]
+      extra_applications: [:logger],
+      mod: {UeberauthAuthify.Application, []}
     ]
   end
 
@@ -57,16 +58,27 @@ defmodule UeberauthAuthify.MixProject do
       {:ueberauth, "~> 0.10"},
       {:oauth2, "~> 2.1"},
       {:joken, "~> 2.6"},
-      {:jose, "~> 1.11"},
+      # Security floor for jose: clears EEF-CVE-2026-65625 through
+      # EEF-CVE-2026-65632 (including HIGH EEF-CVE-2026-65629), fixed in
+      # 1.11.13.
+      {:jose, ">= 1.11.13 and < 2.0.0"},
       {:req, "~> 0.7"},
-      # Security floor for mint, a runtime transitive dependency
-      # (req -> finch -> mint). The published package ships no mix.lock, so
-      # without this constraint a consumer can resolve a vulnerable mint.
-      # The floor (>= 1.10.2) clears all 6 mint advisories — EEF-CVE-2026-82729,
-      # -82672, -91043 (HIGH), -92103, -94194 and -82728 (HIGH) — and forces
-      # consumers off the vulnerable 1.9.3 (1.10.0/1.10.1 are affected too).
-      # See ghostex-10a.
-      {:mint, ">= 1.10.2"},
+      # Security floors for runtime transitive dependencies. The published
+      # package ships no mix.lock, so without these constraints a consumer can
+      # resolve a vulnerable version. All current mint advisories are fixed in
+      # 1.12.0 (including the CRITICAL EEF-CVE-2026-144982 and HIGH
+      # EEF-CVE-2026-140329); the floor uses the latest patch release.
+      {:mint, ">= 1.12.1"},
+      # hpax (req -> finch -> mint -> hpax): clears EEF-CVE-2026-129527,
+      # EEF-CVE-2026-139970 and EEF-CVE-2026-144493, fixed in 1.1.1.
+      {:hpax, ">= 1.1.1"},
+      # plug (ueberauth -> plug): clears EEF-CVE-2026-130409 and
+      # EEF-CVE-2026-135639 (HIGH), EEF-CVE-2026-120287 and
+      # EEF-CVE-2026-155471; fixed in 1.20.4, 1.20.5 and 1.21.0.
+      {:plug, ">= 1.21.0"},
+      # plug_crypto (plug -> plug_crypto): clears EEF-CVE-2026-105963,
+      # fixed in 2.2.1.
+      {:plug_crypto, ">= 2.2.1"},
       # Dev/test
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
