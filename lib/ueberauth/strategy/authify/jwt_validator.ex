@@ -14,7 +14,8 @@ defmodule Ueberauth.Strategy.Authify.JWTValidator do
     * `:jwks_uri` - the organization's JWKS endpoint URL
     * `:nonce` - the per-login nonce bound to the authorization request
     * `:leeway` - seconds of slack for time-based claims (defaults to `60`)
-    * `:max_age` - when set, requires a fresh `auth_time` claim
+    * `:max_age` - when set, must be a non-negative integer and requires a
+      fresh `auth_time` claim
 
   """
 
@@ -228,26 +229,33 @@ defmodule Ueberauth.Strategy.Authify.JWTValidator do
   end
 
   defp verify_auth_time(claims, opts, leeway) do
-    case max_age(opts) do
+    case Keyword.get(opts, :max_age) do
       nil ->
         :ok
 
-      max_age ->
-        case claims["auth_time"] do
-          auth_time when is_integer(auth_time) ->
-            if System.system_time(:second) > auth_time + max_age + leeway do
-              {:error,
-               "Authentication Time (auth_time) claim in the ID token indicates that " <>
-                 "too much time has passed since the last end-user authentication"}
-            else
-              :ok
-            end
-
-          _ ->
-            {:error,
-             "Authentication Time (auth_time) claim must be a number present in the " <>
-               "ID token when Max Age (max_age) is specified"}
+      value ->
+        case parse_max_age(value) do
+          {:ok, max_age} -> verify_auth_time_claim(claims, max_age, leeway)
+          :error -> {:error, "Max Age (max_age) must be a non-negative integer"}
         end
+    end
+  end
+
+  defp verify_auth_time_claim(claims, max_age, leeway) do
+    case claims["auth_time"] do
+      auth_time when is_integer(auth_time) ->
+        if System.system_time(:second) > auth_time + max_age + leeway do
+          {:error,
+           "Authentication Time (auth_time) claim in the ID token indicates that " <>
+             "too much time has passed since the last end-user authentication"}
+        else
+          :ok
+        end
+
+      _ ->
+        {:error,
+         "Authentication Time (auth_time) claim must be a number present in the " <>
+           "ID token when Max Age (max_age) is specified"}
     end
   end
 
@@ -275,24 +283,16 @@ defmodule Ueberauth.Strategy.Authify.JWTValidator do
 
   defp leeway(opts), do: Keyword.get(opts, :leeway, 60)
 
-  defp max_age(opts) do
-    case Keyword.get(opts, :max_age) do
-      nil ->
-        nil
+  defp parse_max_age(value) when is_integer(value) and value >= 0, do: {:ok, value}
 
-      value when is_integer(value) ->
-        value
-
-      value when is_binary(value) ->
-        case Integer.parse(value) do
-          {parsed, _rest} -> parsed
-          :error -> nil
-        end
-
-      _ ->
-        nil
+  defp parse_max_age(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {parsed, ""} when parsed >= 0 -> {:ok, parsed}
+      _other -> :error
     end
   end
+
+  defp parse_max_age(_value), do: :error
 
   defp now_string, do: unix_to_string(System.system_time(:second))
 

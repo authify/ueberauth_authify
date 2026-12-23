@@ -526,6 +526,50 @@ defmodule Ueberauth.Strategy.AuthifyTest do
       assert [%{"key" => "invalid_token"}] = result.body["failure"]["errors"]
     end
 
+    test "fails when verification is disabled and userinfo returns a non-object body", %{
+      bypass: bypass
+    } do
+      userinfo = fn conn ->
+        respond_json(~s(["not", "an", "object"]), conn, 200)
+      end
+
+      result =
+        flow_through_callback(
+          bypass,
+          fn _context -> nil end,
+          "authify_no_verify",
+          userinfo: userinfo,
+          jwks: false
+        )
+
+      assert [%{"key" => "invalid_credentials", "message" => message}] =
+               result.body["failure"]["errors"]
+
+      assert message =~ "expected a JSON object"
+    end
+
+    test "fails when verification is disabled and userinfo is missing a subject", %{
+      bypass: bypass
+    } do
+      userinfo = fn conn ->
+        respond_json(~s({"email":"jane@example.com"}), conn, 200)
+      end
+
+      result =
+        flow_through_callback(
+          bypass,
+          fn _context -> nil end,
+          "authify_no_verify",
+          userinfo: userinfo,
+          jwks: false
+        )
+
+      assert [%{"key" => "invalid_credentials", "message" => message}] =
+               result.body["failure"]["errors"]
+
+      assert message =~ "missing subject claim"
+    end
+
     test "maps a 429 userinfo response to rate_limited when verification is disabled", %{
       bypass: bypass
     } do

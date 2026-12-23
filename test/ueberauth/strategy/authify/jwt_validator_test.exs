@@ -306,6 +306,25 @@ defmodule Ueberauth.Strategy.Authify.JWTValidatorTest do
       assert {:error, reason} = JWTValidator.verify(token, opts(bypass, max_age: "300"))
       assert reason =~ "Authentication Time (auth_time)"
     end
+
+    test "rejects a malformed max_age instead of skipping auth_time validation", %{
+      bypass: bypass
+    } do
+      jwk = rsa_key()
+      stub_jwks(bypass, jwk, @kid)
+
+      token =
+        make_id_token(
+          jwk,
+          claims(issuer(bypass), @nonce, auth_time: System.system_time(:second)),
+          @kid
+        )
+
+      for max_age <- ["abc", "300s", "-1", 1.5] do
+        assert {:error, reason} = JWTValidator.verify(token, opts(bypass, max_age: max_age))
+        assert reason =~ "Max Age (max_age) must be a non-negative integer"
+      end
+    end
   end
 
   describe "decode/2" do

@@ -321,11 +321,19 @@ defmodule Ueberauth.Strategy.Authify do
 
   defp fetch_userinfo(conn, token) do
     case request_userinfo(conn, token) do
-      {:ok, user} when is_map(user) ->
-        put_private(conn, :ueberauth_authify_user, user)
+      {:ok, %{} = user} ->
+        if valid_userinfo_subject?(user) do
+          put_private(conn, :ueberauth_authify_user, user)
+        else
+          set_errors!(conn, [
+            error("invalid_credentials", "Fetching userinfo failed: missing subject claim")
+          ])
+        end
 
       {:ok, _body} ->
-        put_private(conn, :ueberauth_authify_user, %{})
+        set_errors!(conn, [
+          error("invalid_credentials", "Fetching userinfo failed: expected a JSON object")
+        ])
 
       {:error, %Response{status_code: 429} = response} ->
         set_errors!(conn, [rate_limited_error(response)])
@@ -337,6 +345,9 @@ defmodule Ueberauth.Strategy.Authify do
         set_errors!(conn, [error("invalid_credentials", reason)])
     end
   end
+
+  defp valid_userinfo_subject?(%{"sub" => sub}) when is_binary(sub) and sub != "", do: true
+  defp valid_userinfo_subject?(_user), do: false
 
   defp request_userinfo(conn, token) do
     otp_app = option(conn, :otp_app)
@@ -356,9 +367,9 @@ defmodule Ueberauth.Strategy.Authify do
         {:error, error}
     end
   rescue
-    exception ->
-      # A malformed userinfo response (e.g. invalid JSON) must not crash the
-      # callback; treat it like any other userinfo failure.
+    exception in Jason.DecodeError ->
+      # A malformed JSON userinfo response must not crash the callback; treat
+      # it like any other userinfo failure.
       {:error, %Error{reason: Exception.message(exception)}}
   end
 

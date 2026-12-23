@@ -13,9 +13,9 @@ gem is the behavioral spec, and feature parity with it is the goal.
 ## Toolchain
 
 - Elixir 1.20.4 / Erlang 29.0.5, pinned via asdf (`.tool-versions`).
-- The library supports `elixir: "~> 1.15"` (required by the pinned
-  dependency security floors; ueberauth's own floor is 1.14) even though we
-  develop on 1.20.
+- The library supports `elixir: "~> 1.16"` (required by locked `joken`
+  2.7.0 and the dependency security floors; ueberauth's own floor is 1.14)
+  even though we develop on 1.20.
 
 ## Commands
 
@@ -53,12 +53,12 @@ gem is the behavioral spec, and feature parity with it is the goal.
 
 ## Dependency advisories
 
-`mix hex.audit` is currently clean. Runtime transitive dependencies carry
-security floors in `mix.exs` (`mint >= 1.12.1`, `hpax >= 1.1.1`,
-`plug >= 1.21.0`) so consumers of the published hex package cannot resolve
-vulnerable versions; test-only `cowboy`/`cowlib` are pinned in `mix.lock`.
-Re-run `mix hex.audit` when updating dependencies and record any new accepted
-advisory here.
+`mix hex.audit` is currently clean. Runtime dependencies carry security
+floors in `mix.exs` (`jose >= 1.11.13`, `mint >= 1.12.1`, `hpax >= 1.1.1`,
+`plug >= 1.21.0`, `plug_crypto >= 2.2.1`) so consumers of the published hex
+package cannot resolve vulnerable versions; test-only `cowboy`/`cowlib` are
+pinned in `mix.lock`. Re-run `mix hex.audit` when updating dependencies and
+record any new accepted advisory here.
 
 ## Testing notes
 

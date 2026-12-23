@@ -184,7 +184,8 @@ a missing/blank/mismatched `sub`, the login still succeeds using the verified
 ID token claims alone. `extra.raw_info.id_info` always holds only the verified ID token claims,
 and `extra.raw_info.token` the complete `%OAuth2.AccessToken{}`. With
 `verify_id_token: false`, the userinfo endpoint is the only source of user
-claims and a failure there fails the login.
+claims and it must return a JSON object with a non-empty `sub` claim;
+otherwise the login fails.
 
 ## Strategy options
 
@@ -268,8 +269,8 @@ mix test
 mix precommit  # compile (warnings as errors), format check, tests, credo --strict
 ```
 
-The project pins its toolchain with asdf (see `.tool-versions`):
-Elixir 1.20.4 / Erlang 29.0.5.
+The library requires Elixir `~> 1.16`; the project pins its toolchain with
+asdf (see `.tool-versions`): Elixir 1.20.4 / Erlang 29.0.5.
 
 ## License
 

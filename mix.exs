@@ -11,7 +11,7 @@ defmodule UeberauthAuthify.MixProject do
       name: "Ueberauth Authify",
       description:
         "An Ueberauth strategy for Authify, a self-hosted multi-tenant OIDC identity provider.",
-      elixir: "~> 1.15",
+      elixir: "~> 1.16",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       deps: deps(),
@@ -58,7 +58,10 @@ defmodule UeberauthAuthify.MixProject do
       {:ueberauth, "~> 0.10"},
       {:oauth2, "~> 2.1"},
       {:joken, "~> 2.6"},
-      {:jose, "~> 1.11"},
+      # Security floor for jose: clears EEF-CVE-2026-65625 through
+      # EEF-CVE-2026-65632 (including HIGH EEF-CVE-2026-65629), fixed in
+      # 1.11.13.
+      {:jose, ">= 1.11.13 and < 2.0.0"},
       {:req, "~> 0.7"},
       # Security floors for runtime transitive dependencies. The published
       # package ships no mix.lock, so without these constraints a consumer can
@@ -73,6 +76,9 @@ defmodule UeberauthAuthify.MixProject do
       # EEF-CVE-2026-135639 (HIGH), EEF-CVE-2026-120287 and
       # EEF-CVE-2026-155471; fixed in 1.20.4, 1.20.5 and 1.21.0.
       {:plug, ">= 1.21.0"},
+      # plug_crypto (plug -> plug_crypto): clears EEF-CVE-2026-105963,
+      # fixed in 2.2.1.
+      {:plug_crypto, ">= 2.2.1"},
       # Dev/test
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},

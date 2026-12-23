@@ -12,9 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Merge Authify userinfo claims into `info` and `extra.raw_info.user` after
   ID token verification, so profile fields not present in the ID token
   (`given_name`, `family_name`, `picture`, `zoneinfo`, `website`,
-  `phone_number`, ...) are populated. Userinfo failures, non-object bodies
-  and mismatched `sub` claims are ignored gracefully; verified ID token
-  claims remain authoritative and `extra.raw_info.id_info` stays ID-token-only
+  `phone_number`, ...) are populated. Userinfo failures, non-object bodies,
+  malformed JSON and missing/blank/mismatched `sub` claims are ignored
+  gracefully; verified ID token claims remain authoritative and
+  `extra.raw_info.id_info` stays ID-token-only
 - Map HTTP 429 token endpoint responses to the stable `rate_limited` failure
   key and include the `Retry-After` header value in the failure message
 
@@ -23,19 +24,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Own the JWKS cache ETS table in a supervised `JWKSCache` process started by
   `UeberauthAuthify.Application`, so cached keys survive request-process
   exits; cache reads/writes tolerate the table being unavailable during
-  restarts instead of raising
+  restarts instead of raising, and the supervisor monitors any pre-existing
+  foreign table owner and recreates the table if that owner exits
 - Update `preferred_username` examples and fixtures to Authify's username
   values (`jane`) instead of email-style values
+- Require `max_age` values to be non-negative integers instead of silently
+  skipping `auth_time` validation on malformed input, and reject non-object
+  or subject-less userinfo responses when `verify_id_token` is disabled
 
 ### Security
 
-- Raise the `mint` floor to `>= 1.12.1` and add runtime transitive floors
-  for `hpax >= 1.1.1` and `plug >= 1.21.0` to clear current advisories for
-  package consumers; update the lock to `mint` 1.12.1, `hpax` 1.1.1,
-  `plug` 1.21.0, `cowboy` 2.23.0 and `cowlib` 2.24.0. `mix hex.audit` is
-  clean
-- Raise the declared Elixir requirement to `~> 1.15` because those patched
-  dependency releases require Elixir 1.15+
+- Add runtime security floors so consumers cannot resolve vulnerable
+  dependencies: `jose >= 1.11.13` (EEF-CVE-2026-65625 through
+  EEF-CVE-2026-65632), `mint >= 1.12.1`, `hpax >= 1.1.1`,
+  `plug >= 1.21.0` and `plug_crypto >= 2.2.1` (EEF-CVE-2026-105963). The
+  published package ships no `mix.lock`, so these constraints are required
+  for package consumers
+- Update the lock to `mint` 1.12.1, `hpax` 1.1.1, `plug` 1.21.0,
+  `plug_crypto` 2.2.1, `jose` 1.11.13, `cowboy` 2.23.0, `cowlib` 2.24.0 and
+  `telemetry` 1.4.3. `mix hex.audit` is clean
+- Raise the declared Elixir requirement to `~> 1.16` because locked `joken`
+  2.7.0 and the patched dependency releases require Elixir 1.15/1.16
 
 ### Documentation
 
